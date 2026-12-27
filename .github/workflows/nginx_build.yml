@@ -48,7 +48,7 @@ jobs:
       openssl: ${{ steps.ver.outputs.openssl }}
       tag: ${{ steps.check.outputs.tag }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
       - name: 解析版本号
         id: ver
         env:
@@ -108,7 +108,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7.0.1
 
       # 可复现构建：用提交时间而不是当前时间
       - name: 设置 SOURCE_DATE_EPOCH
@@ -208,7 +208,7 @@ jobs:
       # 2. 依赖 + 打包工具 nFPM（一条命令出 deb/rpm/apk）
       # ------------------------------------------------------------------
       - name: 缓存 Go 模块（nFPM 构建缓存）
-        uses: actions/cache@v5
+        uses: actions/cache@v6.1.0
         with:
           path: |
             ~/go/pkg/mod
@@ -241,7 +241,7 @@ jobs:
       # ------------------------------------------------------------------
       - name: 缓存 Nginx 源码
         id: cache-nginx-src
-        uses: actions/cache@v5
+        uses: actions/cache@v6.1.0
         with:
           path: nginx-${{ steps.ver.outputs.nginx }}
           key: ${{ runner.os }}-nginx-src-${{ steps.ver.outputs.branch }}-${{ steps.ver.outputs.nginx }}
@@ -356,7 +356,7 @@ jobs:
       # ------------------------------------------------------------------
       - name: 缓存 OpenSSL 产物
         id: cache-openssl
-        uses: actions/cache@v5
+        uses: actions/cache@v6.1.0
         with:
           path: openssl-prefix
           key: ${{ runner.os }}-openssl-${{ steps.ver.outputs.openssl }}-static-v5
@@ -893,7 +893,7 @@ jobs:
           sudo pkill -f "/usr/local/nginx/nginx -p /tmp/ngx-smoke" 2>/dev/null || true
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: nginx-pqc-linux-amd64
           path: |
@@ -1051,15 +1051,16 @@ jobs:
 
       - name: 合并到 Release 正文
         id: editor
-        uses: actions/github-script@v7
+        # 只有需要新建 Release 时，上一步才会生成更新内容文件
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.rel.outputs.exists == 'false'
+        uses: actions/github-script@v9.0.0
         env:
           NOTES_FILE: RELEASE_NGINX_NOTES.md
         with:
           script: |
             const fs = require("fs");
             const notes = fs.readFileSync(process.env.NOTES_FILE, "utf8");
-            const cur = process.env.RELEASE_BODY || "";
-            core.setOutput("editor", `${cur}\n${notes}`);
+            core.setOutput("editor", notes);
 
       - name: 输出构建摘要
         if: always()
@@ -1083,7 +1084,7 @@ jobs:
 
       - name: Create GitHub Release
         if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.rel.outputs.exists == 'false'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3.1.1
         with:
           tag_name: ${{ steps.rel.outputs.tag }}
           name: "Nginx ${{ steps.ver.outputs.nginx }} + OpenSSL ${{ steps.ossl.outputs.version }}"
@@ -1131,4 +1132,3 @@ jobs:
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-

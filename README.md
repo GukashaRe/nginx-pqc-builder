@@ -154,7 +154,7 @@ GitHub Actions 页面 → `Build Nginx with Post-Quantum OpenSSL` → `Run workf
 | `nginx_branch` | `stable`（稳定版，偶数次版本如 1.30.x）或 `mainline`（主线版，奇数次版本如 1.31.x） |
 | `nginx_version` | 指定具体 nginx 版本（如 `1.30.9`），留空按分支自动取最新 |
 | `openssl_version` | 指定 OpenSSL 版本或 tag，留空自动取最新 release |
-| `force_rebuild` | 即使该版本 Release 已存在也强制重新构建 |
+| `force_rebuild` | 即使该版本 Release 已存在也强制重新构建（已有 Release 不会被覆盖） |
 
 ### 构建流程
 
@@ -166,6 +166,12 @@ GitHub Actions 页面 → `Build Nginx with Post-Quantum OpenSSL` → `Run workf
 6. 打包 tar / deb / rpm，生成校验和
 7. 安装包冒烟测试（真实安装 + 启动 + 访问）
 8. 自动抓取本次 nginx / OpenSSL 更新内容，写入 Release 正文发布
+
+### Actions 自动更新
+
+工作流中的 GitHub Actions 固定到具体的最新稳定版本。Dependabot 每周一
+09:00（北京时间）检查 `github-actions` 生态的更新，并把一次检查到的更新
+合并为一个 Pull Request，便于审核和升级。
 
 ---
 
@@ -207,6 +213,7 @@ make -j"$(nproc)"
 
 ```
 .github/workflows/nginx_build.yml   # 构建 + 测试 + 打包 + 发布
+.github/dependabot.yml              # 每周检查并升级 GitHub Actions
 install.sh                           # 一键下载 & 安装 / 更新脚本
 ```
 
