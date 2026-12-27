@@ -11,7 +11,7 @@
 
 | 组件 | 说明 |
 | --- | --- |
-| **Nginx** | 定时任务分别构建最新稳定版与最新主线版；安装脚本默认稳定版，可用 `--branch mainline` 切换，支持 HTTP/2、HTTP/3、stream、mail 等完整模块 |
+| **Nginx** | 定时任务和手动默认触发都分别构建最新稳定版与最新主线版；安装脚本默认稳定版，可用 `--branch mainline` 切换，支持 HTTP/2、HTTP/3、stream、mail 等完整模块 |
 | **OpenSSL** | 从上游最新 release 源码编译，启用 TLS 1.3，包含 ML-KEM / ML-DSA 后量子算法 |
 | **链接方式** | `no-shared` 静态链接 —— 产出的 nginx 二进制自带 OpenSSL 代码，**运行时不依赖系统 libssl** |
 
@@ -152,12 +152,12 @@ GitHub Actions 的 Cron 使用 UTC，因此工作流中对应的时间为每天 
 
 GitHub Actions 页面 → `Build Nginx with Post-Quantum OpenSSL` → `Run workflow`，可选参数：
 
-手动触发只构建所选的一个分支；每日定时任务才会同时检查 stable 和 mainline。
+手动触发默认 `both`，同样会同时检查和构建 stable、mainline 两个分支；也可以只选择其中一个。
 
 | 参数 | 说明 |
 | --- | --- |
-| `nginx_branch` | `stable`（稳定版，偶数次版本如 1.30.x）或 `mainline`（主线版，奇数次版本如 1.31.x） |
-| `nginx_version` | 指定具体 nginx 版本（如 `1.30.9`），留空按分支自动取最新 |
+| `nginx_branch` | `both`（默认，稳定版 + 主线版）、`stable`（仅稳定版）或 `mainline`（仅主线版） |
+| `nginx_version` | 指定具体 nginx 版本（如 `1.30.9`），留空按分支自动取最新；仅选择单个分支时可用 |
 | `openssl_version` | 指定 OpenSSL 版本或 tag，留空自动取最新 release |
 | `force_rebuild` | 即使该版本 Release 已存在也强制重新构建（已有 Release 不会被覆盖） |
 

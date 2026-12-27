@@ -9,11 +9,12 @@ on:
         type: boolean
         default: false
       nginx_branch:
-        description: 'Nginx 分支：stable=稳定版（偶数次版本），mainline=主线版（奇数次版本）'
+        description: 'Nginx 分支：both=同时处理稳定版和主线版，stable=仅稳定版，mainline=仅主线版'
         required: false
         type: choice
-        default: stable
+        default: both
         options:
+          - both
           - stable
           - mainline
       nginx_version:
@@ -62,17 +63,22 @@ jobs:
           API="https://api.github.com"
           AUTH=(-H "Authorization: Bearer ${GITHUB_TOKEN}" -H "Accept: application/vnd.github+json")
 
-          # 定时任务同时跟进 stable 和 mainline；手动触发仍只处理选中的分支
+          # 定时任务和手动默认值都同时跟进 stable 和 mainline，也可只选其中一个
           if [ "${EVENT_NAME}" = "schedule" ]; then
             BRANCHES=(stable mainline)
           else
             case "${REQUESTED_BRANCH}" in
+              both) BRANCHES=(stable mainline) ;;
               stable|mainline) BRANCHES=("${REQUESTED_BRANCH}") ;;
               *)
-                echo "::error::未知的 nginx_branch: '${REQUESTED_BRANCH}'（只能是 stable 或 mainline）"
+                echo "::error::未知的 nginx_branch: '${REQUESTED_BRANCH}'（只能是 both、stable 或 mainline）"
                 exit 1
                 ;;
             esac
+          fi
+          if [ -n "${INPUT_NGINX}" ] && [ "${#BRANCHES[@]}" -gt 1 ]; then
+            echo "::error::同时处理 stable 和 mainline 时不能指定 nginx_version，请只选择一个分支"
+            exit 1
           fi
 
           # ---------- OpenSSL：排除 alpha/beta 预发布 ----------
