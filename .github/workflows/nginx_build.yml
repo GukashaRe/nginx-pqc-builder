@@ -25,7 +25,7 @@ on:
         required: false
         default: ''
   schedule:
-    - cron: '0 0 1,16 * *'   # 每月 1 日、16 日 00:00 UTC
+    - cron: '*/30 * * * *'   # 每 30 分钟检查一次上游版本
 
 permissions:
   contents: write
@@ -39,7 +39,7 @@ env:
   NGINX_PREFIX: /usr/local/nginx
 
 jobs:
-  # 先轻量检查：目标 Release 是否已经存在（避免每半月空跑一次完整编译）
+  # 先轻量检查：目标 Release 是否已经存在（避免每 30 分钟空跑一次完整编译）
   preflight:
     runs-on: ubuntu-latest
     outputs:
