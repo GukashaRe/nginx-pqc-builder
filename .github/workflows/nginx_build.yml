@@ -39,72 +39,118 @@ env:
   NGINX_PREFIX: /usr/local/nginx
 
 jobs:
-  # 先轻量检查：目标 Release 是否已经存在（避免每天空跑一次完整编译）
+  # 先轻量检查：定时任务同时检查 stable/mainline，只构建尚无 Release 的分支
   preflight:
     runs-on: ubuntu-latest
     outputs:
-      skip: ${{ steps.check.outputs.skip }}
-      nginx: ${{ steps.ver.outputs.nginx }}
-      openssl: ${{ steps.ver.outputs.openssl }}
-      tag: ${{ steps.check.outputs.tag }}
+      has_builds: ${{ steps.check.outputs.has_builds }}
+      build_branches: ${{ steps.check.outputs.build_branches }}
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: 解析版本号
-        id: ver
+      - name: 解析版本号并检查是否需要构建
+        id: check
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NGINX_BRANCH: ${{ inputs.nginx_branch || 'stable' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REQUESTED_BRANCH: ${{ inputs.nginx_branch || 'stable' }}
           INPUT_NGINX: ${{ inputs.nginx_version || '' }}
           INPUT_OPENSSL: ${{ inputs.openssl_version || '' }}
+          FORCE: ${{ inputs.force_rebuild || false }}
         run: |
           set -euo pipefail
           API="https://api.github.com"
           AUTH=(-H "Authorization: Bearer ${GITHUB_TOKEN}" -H "Accept: application/vnd.github+json")
-          BRANCH="${NGINX_BRANCH}"
-          if [ "${BRANCH}" = "stable" ]; then PARITY='$2 % 2 == 0'; else PARITY='$2 % 2 == 1'; fi
-          NGINX_VERSION="${INPUT_NGINX}"
-          if [ -z "${NGINX_VERSION}" ]; then
-            TAGS=$(curl -fsSL "${AUTH[@]}" "${API}/repos/nginx/nginx/tags?per_page=100" || true)
-            ALL=$(printf '%s' "${TAGS}" | grep -oP '"name":\s*"release-\K[0-9]+\.[0-9]+\.[0-9]+' | sort -uV || true)
-            NGINX_VERSION=$(printf '%s\n' "${ALL}" | awk -F. "${PARITY}" | tail -1)
+
+          # 定时任务同时跟进 stable 和 mainline；手动触发仍只处理选中的分支
+          if [ "${EVENT_NAME}" = "schedule" ]; then
+            BRANCHES=(stable mainline)
+          else
+            case "${REQUESTED_BRANCH}" in
+              stable|mainline) BRANCHES=("${REQUESTED_BRANCH}") ;;
+              *)
+                echo "::error::未知的 nginx_branch: '${REQUESTED_BRANCH}'（只能是 stable 或 mainline）"
+                exit 1
+                ;;
+            esac
           fi
+
+          # ---------- OpenSSL：排除 alpha/beta 预发布 ----------
           OSSL_TAG="${INPUT_OPENSSL}"
           if [ -z "${OSSL_TAG}" ]; then
             OSSL_TAG=$(curl -fsSL "${AUTH[@]}" "${API}/repos/openssl/openssl/releases" | grep -oP '"tag_name":\s*"\K[^"]+' | grep -viE 'alpha|beta|pre' | head -1 || true)
           fi
-          case "${OSSL_TAG}" in openssl-*) ;; *) OSSL_TAG="openssl-${OSSL_TAG}" ;; esac
-          if [ -z "${NGINX_VERSION}" ]; then
-            echo "::error::未解析到 Nginx 版本（分支 ${BRANCH}）"; exit 1
-          fi
           if [ -z "${OSSL_TAG}" ]; then
             echo "::error::未解析到 OpenSSL release"; exit 1
           fi
-          echo "nginx=${NGINX_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "openssl=${OSSL_TAG#openssl-}" >> "$GITHUB_OUTPUT"
-      - name: 检查是否需要构建
-        id: check
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NGINX: ${{ steps.ver.outputs.nginx }}
-          OSSL: ${{ steps.ver.outputs.openssl }}
-          FORCE: ${{ inputs.force_rebuild || false }}
-        run: |
-          TAG="nginx-${NGINX}-openssl-${OSSL}"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          if [ "${FORCE}" = "true" ]; then
-            echo "skip=false" >> "$GITHUB_OUTPUT"; echo "force rebuild"; exit 0
+          case "${OSSL_TAG}" in openssl-*) ;; *) OSSL_TAG="openssl-${OSSL_TAG}" ;; esac
+          OSSL_VER="${OSSL_TAG#openssl-}"
+
+          # ---------- Nginx：一次取回所有 tag，两个分支各自取最新版本 ----------
+          ALL=""
+          if [ -z "${INPUT_NGINX}" ]; then
+            TAGS=$(curl -fsSL "${AUTH[@]}" "${API}/repos/nginx/nginx/tags?per_page=100")
+            ALL=$(printf '%s' "${TAGS}" \
+              | grep -oP '"name":\s*"release-\K[0-9]+\.[0-9]+\.[0-9]+' \
+              | sort -uV || true)
+            if [ -z "${ALL}" ]; then
+              echo "::error::nginx tags 中找不到可用版本"
+              exit 1
+            fi
           fi
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"; echo "Release ${TAG} 已存在，跳过本次构建"; 
+
+          BUILD_BRANCHES=()
+          for BRANCH in "${BRANCHES[@]}"; do
+            if [ "${BRANCH}" = "stable" ]; then
+              PARITY='$2 % 2 == 0'
+            else
+              PARITY='$2 % 2 == 1'
+            fi
+            NGINX_VERSION="${INPUT_NGINX}"
+            if [ -z "${NGINX_VERSION}" ]; then
+              NGINX_VERSION=$(printf '%s\n' "${ALL}" | awk -F. "${PARITY}" | tail -1)
+            fi
+            if [[ ! "${NGINX_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::无法解析 ${BRANCH} 分支的 Nginx 版本号: '${NGINX_VERSION}'"
+              exit 1
+            fi
+
+            TAG="nginx-${NGINX_VERSION}-openssl-${OSSL_VER}"
+            echo "检查 ${BRANCH}: Nginx ${NGINX_VERSION} + OpenSSL ${OSSL_VER} -> ${TAG}"
+            if [ "${FORCE}" = "true" ]; then
+              echo "强制重建 ${BRANCH}（${TAG}）"
+              BUILD_BRANCHES+=("${BRANCH}")
+            elif gh release view "${TAG}" >/dev/null 2>&1; then
+              echo "Release ${TAG} 已存在，跳过 ${BRANCH}"
+            else
+              BUILD_BRANCHES+=("${BRANCH}")
+            fi
+          done
+
+          BUILD_JSON=""
+          for BRANCH in "${BUILD_BRANCHES[@]}"; do
+            BUILD_JSON="${BUILD_JSON:+${BUILD_JSON},}\"${BRANCH}\""
+          done
+          if [ -z "${BUILD_JSON}" ]; then
+            # GitHub 不接受空矩阵；无构建任务时用占位值，build 作业由 has_builds 跳过
+            echo "has_builds=false" >> "$GITHUB_OUTPUT"
+            echo 'build_branches=["none"]' >> "$GITHUB_OUTPUT"
+            echo "所有目标版本均已发布，无需构建"
           else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "has_builds=true" >> "$GITHUB_OUTPUT"
+            echo "build_branches=[${BUILD_JSON}]" >> "$GITHUB_OUTPUT"
+            echo "需要构建的分支: [${BUILD_JSON}]"
           fi
 
   build:
     needs: preflight
-    if: needs.preflight.outputs.skip != 'true'
+    if: needs.preflight.outputs.has_builds == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: ${{ fromJSON(needs.preflight.outputs.build_branches) }}
 
     steps:
       - name: Checkout repository
@@ -121,7 +167,7 @@ jobs:
         id: ver
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NGINX_BRANCH: ${{ inputs.nginx_branch || 'stable' }}
+          NGINX_BRANCH: ${{ matrix.branch }}
           INPUT_NGINX: ${{ inputs.nginx_version || '' }}
           INPUT_OPENSSL: ${{ inputs.openssl_version || '' }}
         run: |
@@ -895,7 +941,8 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: nginx-pqc-linux-amd64
+          # 同一运行会并行构建 stable/mainline，产物名必须按分支区分
+          name: nginx-pqc-${{ steps.ver.outputs.branch }}-linux-amd64
           path: |
             nginx-pqc-linux-amd64.tar.gz
             SHA256SUMS

@@ -3,10 +3,10 @@
 # nginx-pqc-builder 一键下载 & 安装 / 更新脚本
 #
 # 用法:
-#   安装最新版(稳定分支):   curl -fsSL https://github.com/GukashaRe/nginx-pqc-builder/raw/refs/heads/main/install.sh | sudo bash
-#   指定分支:               ... | sudo bash -s -- --branch mainline
-#   指定版本:               ... | sudo bash -s -- --nginx 1.30.9 --openssl 4.1.1
-#   更新:                   ... | sudo bash -s -- --update
+#   首次安装稳定版:         curl -fsSL https://github.com/GukashaRe/nginx-pqc-builder/raw/refs/heads/main/install.sh | sudo bash -s -- --install
+#   首次安装主线版:         ... | sudo bash -s -- --install --branch mainline
+#   指定版本:               ... | sudo bash -s -- --install --nginx 1.30.9 --openssl 4.1.1
+#   更新已安装版本:         ... | sudo bash -s -- --branch stable
 #
 # 选项:
 #   --branch <stable|mainline>   选择 nginx 分支(默认 stable)
@@ -63,6 +63,11 @@ while [ $# -gt 0 ]; do
         *)            die "未知参数: $1 (--help 查看帮助)" ;;
     esac
 done
+
+case "${BRANCH}" in
+    stable|mainline) ;;
+    *) die "未知的 nginx 分支: ${BRANCH} (只能是 stable 或 mainline)" ;;
+esac
 
 # ---------- 代理配置 ----------
 # 与 curl 自己的环境变量行为保持一致：优先 PROXY_URL（--proxy 参数），
@@ -185,7 +190,8 @@ if [ -z "${NGINX_VER}" ]; then
 fi
 # 若只指定了 nginx 版本，从匹配 tag 里取对应的 OpenSSL 版本
 if [ -z "${OPENSSL_VER}" ]; then
-    TAG=$(printf '%s\n' "${REPO_REL_TAGS}" | grep -E "^nginx-${NGINX_VER}-openssl-" | head -1 || true)
+    # 同一个 nginx 版本可能先后搭配多个 OpenSSL 版本发布，必须取 OpenSSL 最高者
+    TAG=$(printf '%s\n' "${REPO_REL_TAGS}" | grep -E "^nginx-${NGINX_VER}-openssl-" | sort -V | tail -1 || true)
     if [ -n "${TAG}" ]; then
         OPENSSL_VER="${TAG#*-openssl-}"
     else
